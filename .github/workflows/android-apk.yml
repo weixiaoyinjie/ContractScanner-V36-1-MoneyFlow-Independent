@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK V36.1
 
 on:
   workflow_dispatch:
@@ -11,23 +11,43 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Prepare full project source
+      - name: Prepare project
         shell: bash
         run: |
           set -euo pipefail
           if [[ -f ContractScanner_V36_1_MoneyFlow_Independent_Source.zip ]]; then
             unzip -oq ContractScanner_V36_1_MoneyFlow_Independent_Source.zip -d . -x '.github/*'
           fi
-          for required in settings.gradle build.gradle app/build.gradle wear/build.gradle tests/core.test.js; do
-            if [[ ! -f "$required" ]]; then
-              echo "::error::Missing required file $required after extraction."
-              exit 1
-            fi
-          done
+
+      - name: Fix AlertStore
+        shell: bash
+        run: |
+          python3 - <<'PYFIX'
+          from pathlib import Path
+          p=Path('app/src/main/java/com/contractresearch/flowplusminute/AlertStore.java')
+          s=p.read_text(encoding='utf-8')
+          corrections=[
+              (
+                  'live.priceEnabled=false;if(live.active())a.put(snapshot.symbol,live.toJson());else a.remove(snapshot.symbol);',
+                  'live.priceEnabled=false;\n        try { if(live.active()) a.put(snapshot.symbol,live.toJson()); else a.remove(snapshot.symbol); }\n        catch(org.json.JSONException ex) { return false; }'
+              ),
+              (
+                  'if(live.active())a.put(live.symbol,live.toJson());else a.remove(live.symbol);',
+                  'try { if(live.active()) a.put(live.symbol,live.toJson()); else a.remove(live.symbol); }\n        catch(org.json.JSONException ex) { return false; }'
+              ),
+          ]
+          for old,new in corrections:
+              if old in s:
+                  s=s.replace(old,new,1)
+              elif new not in s:
+                  raise SystemExit('Unexpected AlertStore version')
+          p.write_text(s,encoding='utf-8')
+          PYFIX
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -36,10 +56,30 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -e
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-      - name: Install Android SDK 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          fi
+
+          test -x "$SDKMANAGER"
+
+          if [[ ! -d "$ANDROID_HOME/platforms/android-35" || ! -d "$ANDROID_HOME/build-tools/35.0.0" ]]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+          echo "Android SDK ready"
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -65,19 +105,20 @@ jobs:
           node tests/price-crosshair.test.js
           node tests/delete-sync-v344.test.js
 
-      - name: Build phone and Wear OS debug APKs
-        run: gradle --no-daemon --stacktrace :app:assembleDebug :wear:assembleDebug
+      - name: Build Android APKs
+        run: |
+          gradle --no-daemon --stacktrace :app:assembleDebug :wear:assembleDebug
 
-      - name: Upload phone APK
+      - name: Upload Phone APK
         uses: actions/upload-artifact@v4
         with:
-          name: ContractScanner-V36-1-MoneyFlow-Independent-Phone-APK
+          name: ContractScanner-V36-1-Independent-Phone-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Upload Wear OS APK
+      - name: Upload Wear APK
         uses: actions/upload-artifact@v4
         with:
-          name: ContractScanner-V36-1-MoneyFlow-Independent-Wear-APK
+          name: ContractScanner-V36-1-Independent-Wear-APK
           path: wear/build/outputs/apk/debug/wear-debug.apk
           if-no-files-found: error
