@@ -1,0 +1,83 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Prepare full project source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f ContractScanner_V36_1_MoneyFlow_Independent_Source.zip ]]; then
+            unzip -oq ContractScanner_V36_1_MoneyFlow_Independent_Source.zip -d . -x '.github/*'
+          fi
+          for required in settings.gradle build.gradle app/build.gradle wear/build.gradle tests/core.test.js; do
+            if [[ ! -f "$required" ]]; then
+              echo "::error::Missing required file $required after extraction."
+              exit 1
+            fi
+          done
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Source tests
+        run: |
+          node tests/core.test.js
+          node tests/path-v36.test.js
+          node tests/compact-kline-v354.test.js
+          node tests/kline-network-v355.test.js
+          node tests/chart-sync-v347.test.js
+          node tests/chart-ui-v349.test.js
+          node tests/volume-v350.test.js
+          node tests/compact-v351.test.js
+          node tests/live-v352.test.js
+          node tests/minute.test.js
+          node tests/quick-nav.test.js
+          node tests/engine-v33.test.js
+          node tests/ui-regression.test.js
+          node tests/wear-link.test.js
+          node tests/price-crosshair.test.js
+          node tests/delete-sync-v344.test.js
+
+      - name: Build phone and Wear OS debug APKs
+        run: gradle --no-daemon --stacktrace :app:assembleDebug :wear:assembleDebug
+
+      - name: Upload phone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ContractScanner-V36-1-MoneyFlow-Independent-Phone-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Wear OS APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ContractScanner-V36-1-MoneyFlow-Independent-Wear-APK
+          path: wear/build/outputs/apk/debug/wear-debug.apk
+          if-no-files-found: error
